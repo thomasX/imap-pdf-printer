@@ -21,3 +21,6 @@ Dieses kleine Node.js-Tool ruft ungelesene E-Mails mit einem bestimmten Betreff 
 
 ## macOS / Linux Hinweis
 Für macOS oder Linux muss in der `package.json` und `app.js` das Paket `pdf-to-printer` durch `unix-print` ersetzt werden.
+
+## git initialized 2026-11-25
+
