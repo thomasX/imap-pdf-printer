@@ -1,26 +1,31 @@
-# IMAP PDF Auto-Drucker
+# Mail-PDF Auto-Drucker (Windows & macOS)
 
-Dieses kleine Node.js-Tool ruft ungelesene E-Mails mit einem bestimmten Betreff über IMAP ab, zeigt eine Vorschau der gefundenen PDF-Anhänge in einer lokalen Weboberfläche an, druckt die ausgewählten PDFs aus und verschiebt die E-Mails optional in einen Zielordner.
+Plattformunabhängige Desktop-Anwendung zum Abrufen von ungelesenen E-Mails mit PDF-Anhängen und automatischem Ausdrucken.
 
-## Voraussetzungen
-- **Node.js** (Version 18 oder neuer) muss auf dem Computer installiert sein.
+## Enthalten
+- `main.js` – Electron-Hauptprozess (öffnet das Anwendungsfenster und schließt es über den Schließen-Button)
+- `app.js` – Express-Backend & Oberfläche (unterstützt Windows `pdf-to-printer` und macOS `unix-print`)
+- `package.json` – Abhängigkeiten & Installer-Konfiguration (`electron-builder`)
 
-## Installation (einmalig)
-1. Entpacke diesen Ordner an einen beliebigen Ort (z. B. `C:\Tools\imap-pdf-printer`).
-2. Öffne eine Eingabeaufforderung (CMD) oder PowerShell in diesem Ordner.
-3. Führe folgenden Befehl aus, um alle benötigten Pakete zu installieren:
+## Einrichtung & Testen
+1. Terminal / Eingabeaufforderung in diesem Ordner öffnen.
+2. Abhängigkeiten installieren:
    ```bash
    npm install
    ```
+3. App lokal starten:
+   ```bash
+   npm start
+   ```
 
-## Starten & Desktop-Button einrichten (Windows)
-- **Unsichtbarer Start (empfohlen):** Mache einen Rechtsklick auf die Datei `PDFs Drucken.vbs` -> *Senden an* -> *Desktop (Verknüpfung erstellen)*.
-  - Über *Rechtsklick auf die Verknüpfung -> Eigenschaften -> Anderes Symbol* kannst du ein Drucker-Icon auswählen.
-  - Da die `.vbs`-Datei relative Pfade nutzt, funktioniert sie aus jedem Ordner heraus ohne Anpassung!
-- **Start mit Konsole (zum Testen/Fehlersuche):** Starte einfach die `start.bat`.
+## Installer erstellen (inkl. Node.js-Umgebung)
+- **Windows (`.exe` Setup):**
+  ```bash
+  npm run build:win
+  ```
+- **macOS (`.dmg` Universal-Installer, auf einem Mac ausführen):**
+  ```bash
+  npm run build:mac
+  ```
 
-## macOS / Linux Hinweis
-Für macOS oder Linux muss in der `package.json` und `app.js` das Paket `pdf-to-printer` durch `unix-print` ersetzt werden.
-
-## git initialized 2026-11-25
-
+Die fertigen Installer landen anschließend im Ordner `dist/`.

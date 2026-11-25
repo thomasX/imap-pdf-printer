@@ -1,20 +1,26 @@
 const express = require('express');
-const open = require('open');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { ImapFlow } = require('imapflow');
 const { simpleParser } = require('mailparser');
-const ptp = require('pdf-to-printer');
 
-const app = express();
-const PORT = 3456;
-const CONFIG_FILE = path.join(__dirname, 'config.json');
+const isWin = process.platform === 'win32';
+const printerLib = isWin ? require('pdf-to-printer') : require('unix-print');
 
-app.use(express.json());
+const APP_DIR = path.join(os.homedir(), '.imap-pdf-printer');
+if (!fs.existsSync(APP_DIR)) {
+    fs.mkdirSync(APP_DIR, { recursive: true });
+}
+const CONFIG_FILE = path.join(APP_DIR, 'config.json');
 
 function loadConfig() {
     if (fs.existsSync(CONFIG_FILE)) {
-        return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+        try {
+            return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+        } catch (e) {
+            console.error('Fehler beim Lesen der Config:', e);
+        }
     }
     return { host: '', port: 993, user: '', pass: '', subject: 'Rechnung', printer: '', moveFolder: '' };
 }
@@ -29,162 +35,184 @@ function createImapClient(config) {
     });
 }
 
-// API: Initialisierung (Config & Drucker laden)
-app.get('/api/init', async (req, res) => {
-    const config = loadConfig();
-    let printers = [];
-    try {
-        printers = await ptp.getPrinters();
-    } catch (e) {
-        console.error('Drucker-Fehler:', e);
+async function getAvailablePrinters() {
+    if (isWin) {
+        return await printerLib.getPrinters();
+    } else {
+        const list = await printerLib.getPrinters();
+        return list.map(p => (typeof p === 'string' ? { name: p } : { name: p.printer || p.name }));
     }
-    res.json({ config, printers });
-});
+}
 
-// API: Verfügbare IMAP-Ordner laden
-app.post('/api/folders', async (req, res) => {
-    const config = req.body;
-    if (!config.host || !config.user || !config.pass) {
-        return res.status(400).json({ message: 'Bitte zuerst Server, E-Mail und Passwort eintragen.' });
+async function printPdfFile(filePath, printerName) {
+    if (isWin) {
+        const opts = printerName ? { printer: printerName } : {};
+        await printerLib.print(filePath, opts);
+    } else {
+        await printerLib.print(filePath, printerName || undefined);
     }
+}
 
-    const client = createImapClient(config);
-    try {
-        await client.connect();
-        const list = await client.list();
-        await client.logout();
-        const folders = list.map(f => f.path).filter(p => p.toUpperCase() !== 'INBOX');
-        res.json({ folders });
-    } catch (err) {
-        res.status(500).json({ message: 'Ordner konnten nicht geladen werden: ' + err.message });
-    }
-});
+function startServer(onShutdown) {
+    return new Promise((resolve) => {
+        const app = express();
+        app.use(express.json());
 
-// API: Config speichern
-app.post('/api/save', (req, res) => {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(req.body, null, 2));
-    res.json({ success: true });
-});
-
-// API: Nach passenden Mails & PDFs suchen
-app.post('/api/search', async (req, res) => {
-    const config = loadConfig();
-    if (!config.host || !config.user || !config.pass) {
-        return res.status(400).json({ message: 'Bitte zuerst Mail-Daten eintragen!' });
-    }
-
-    const client = createImapClient(config);
-    const foundMails = [];
-
-    try {
-        await client.connect();
-        let lock = await client.getMailboxLock('INBOX');
-
-        try {
-            const messages = client.fetch(
-                { seen: false, subject: config.subject },
-                { source: true, uid: true }
-            );
-
-            for await (let msg of messages) {
-                const parsed = await simpleParser(msg.source);
-                const pdfs = (parsed.attachments || [])
-                    .filter(att => att.contentType === 'application/pdf')
-                    .map(att => att.filename || 'Unbenannt.pdf');
-
-                if (pdfs.length > 0) {
-                    foundMails.push({
-                        uid: msg.uid,
-                        subject: parsed.subject || '(Kein Betreff)',
-                        from: parsed.from?.text || 'Unbekannt',
-                        date: parsed.date ? new Date(parsed.date).toLocaleString('de-AT') : '',
-                        pdfs: pdfs
-                    });
-                }
+        app.get('/api/init', async (req, res) => {
+            const config = loadConfig();
+            let printers = [];
+            try {
+                printers = await getAvailablePrinters();
+            } catch (e) {
+                console.error('Drucker-Fehler:', e);
             }
-        } finally {
-            lock.release();
-        }
-        await client.logout();
-        res.json({ mails: foundMails });
-    } catch (err) {
-        res.status(500).json({ message: 'Fehler beim Abruf: ' + err.message });
-    }
-});
+            res.json({ config, printers });
+        });
 
-// API: Ausgewählte UIDs drucken & optional verschieben
-app.post('/api/print', async (req, res) => {
-    const { uids } = req.body;
-    const config = loadConfig();
+        app.post('/api/folders', async (req, res) => {
+            const config = req.body;
+            if (!config.host || !config.user || !config.pass) {
+                return res.status(400).json({ message: 'Bitte zuerst Server, E-Mail und Passwort eintragen.' });
+            }
 
-    if (!uids || uids.length === 0) {
-        return res.status(400).json({ message: 'Keine E-Mails zum Drucken ausgewählt.' });
-    }
+            const client = createImapClient(config);
+            try {
+                await client.connect();
+                const list = await client.list();
+                await client.logout();
+                const folders = list.map(f => f.path).filter(p => p.toUpperCase() !== 'INBOX');
+                res.json({ folders });
+            } catch (err) {
+                res.status(500).json({ message: 'Ordner konnten nicht geladen werden: ' + err.message });
+            }
+        });
 
-    const client = createImapClient(config);
-    let printedCount = 0;
+        app.post('/api/save', (req, res) => {
+            fs.writeFileSync(CONFIG_FILE, JSON.stringify(req.body, null, 2));
+            res.json({ success: true });
+        });
 
-    try {
-        await client.connect();
-        let lock = await client.getMailboxLock('INBOX');
+        app.post('/api/search', async (req, res) => {
+            const config = loadConfig();
+            if (!config.host || !config.user || !config.pass) {
+                return res.status(400).json({ message: 'Bitte zuerst Mail-Daten eintragen!' });
+            }
 
-        try {
-            const messages = client.fetch(uids, { source: true, uid: true }, { uid: true });
+            const client = createImapClient(config);
+            const foundMails = [];
 
-            for await (let msg of messages) {
-                const parsed = await simpleParser(msg.source);
-                if (parsed.attachments) {
-                    for (let att of parsed.attachments) {
-                        if (att.contentType === 'application/pdf') {
-                            const safeName = (att.filename || 'doc.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
-                            const tempPath = path.join(__dirname, `temp_${Date.now()}_${safeName}`);
-                            fs.writeFileSync(tempPath, att.content);
+            try {
+                await client.connect();
+                let lock = await client.getMailboxLock('INBOX');
 
-                            const printOptions = config.printer ? { printer: config.printer } : {};
-                            await ptp.print(tempPath, printOptions);
+                try {
+                    const searchCriteria = { seen: false };
+                    if (config.subject && config.subject.trim() !== '') {
+                        searchCriteria.subject = config.subject.trim();
+                    }
 
-                            fs.unlinkSync(tempPath);
-                            printedCount++;
+                    const messages = client.fetch(searchCriteria, { source: true, uid: true });
+
+                    for await (let msg of messages) {
+                        const parsed = await simpleParser(msg.source);
+                        const pdfs = (parsed.attachments || [])
+                            .filter(att => att.contentType === 'application/pdf')
+                            .map(att => att.filename || 'Unbenannt.pdf');
+
+                        if (pdfs.length > 0) {
+                            foundMails.push({
+                                uid: msg.uid,
+                                subject: parsed.subject || '(Kein Betreff)',
+                                from: parsed.from?.text || 'Unbekannt',
+                                date: parsed.date ? new Date(parsed.date).toLocaleString('de-AT') : '',
+                                pdfs: pdfs
+                            });
                         }
                     }
+                } finally {
+                    lock.release();
                 }
-                // Als gelesen markieren
-                await client.messageFlagsAdd({ uid: msg.uid }, ['\\Seen'], { uid: true });
+                await client.logout();
+                res.json({ mails: foundMails });
+            } catch (err) {
+                res.status(500).json({ message: 'Fehler beim Abruf: ' + err.message });
+            }
+        });
+
+        app.post('/api/print', async (req, res) => {
+            const { uids } = req.body;
+            const config = loadConfig();
+
+            if (!uids || uids.length === 0) {
+                return res.status(400).json({ message: 'Keine E-Mails zum Drucken ausgewählt.' });
             }
 
-            // Falls Zielordner gewählt wurde, Mails dorthin verschieben
-            if (config.moveFolder) {
-                await client.messageMove(uids, config.moveFolder, { uid: true });
+            const client = createImapClient(config);
+            let printedCount = 0;
+
+            try {
+                await client.connect();
+                let lock = await client.getMailboxLock('INBOX');
+
+                try {
+                    const messages = client.fetch(uids, { source: true, uid: true }, { uid: true });
+
+                    for await (let msg of messages) {
+                        const parsed = await simpleParser(msg.source);
+                        if (parsed.attachments) {
+                            for (let att of parsed.attachments) {
+                                if (att.contentType === 'application/pdf') {
+                                    const safeName = (att.filename || 'doc.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+                                    const tempPath = path.join(os.tmpdir(), `imap_print_${Date.now()}_${safeName}`);
+                                    fs.writeFileSync(tempPath, att.content);
+
+                                    await printPdfFile(tempPath, config.printer);
+
+                                    if (fs.existsSync(tempPath)) {
+                                        fs.unlinkSync(tempPath);
+                                    }
+                                    printedCount++;
+                                }
+                            }
+                        }
+                        await client.messageFlagsAdd({ uid: msg.uid }, ['\Seen'], { uid: true });
+                    }
+
+                    if (config.moveFolder) {
+                        await client.messageMove(uids, config.moveFolder, { uid: true });
+                    }
+                } finally {
+                    lock.release();
+                }
+                await client.logout();
+
+                const moveInfo = config.moveFolder ? ` und nach „${config.moveFolder}“ verschoben` : '';
+                res.json({ message: `${printedCount} PDF(s) gedruckt${moveInfo}.` });
+            } catch (err) {
+                res.status(500).json({ message: 'Fehler beim Verarbeiten: ' + err.message });
             }
-        } finally {
-            lock.release();
-        }
-        await client.logout();
+        });
 
-        const moveInfo = config.moveFolder ? ` und nach „${config.moveFolder}“ verschoben` : '';
-        res.json({ message: `${printedCount} PDF(s) gedruckt${moveInfo}.` });
-    } catch (err) {
-        res.status(500).json({ message: 'Fehler beim Verarbeiten: ' + err.message });
-    }
-});
+        app.post('/api/shutdown', (req, res) => {
+            res.json({ ok: true });
+            setTimeout(() => {
+                if (typeof onShutdown === 'function') {
+                    onShutdown();
+                } else {
+                    process.exit(0);
+                }
+            }, 150);
+        });
 
-// API: Server sauber beenden
-app.post('/api/shutdown', (req, res) => {
-    res.json({ ok: true });
-    setTimeout(() => process.exit(0), 200);
-});
-
-// Weboberfläche
-app.get('/', (req, res) => {
-    res.send(`
-<!DOCTYPE html>
+        app.get('/', (req, res) => {
+            res.send(`<!DOCTYPE html>
 <html lang="de">
 <head>
     <meta charset="UTF-8">
     <title>IMAP PDF Auto-Drucker</title>
     <style>
-        body { font-family: system-ui, sans-serif; background: #f4f6f8; display: flex; justify-content: center; padding: 30px; margin: 0; }
-        .card { background: white; padding: 28px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); width: 100%; max-width: 560px; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; display: flex; justify-content: center; padding: 24px; margin: 0; }
+        .card { background: white; padding: 26px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); width: 100%; max-width: 550px; }
         h2 { margin-top: 0; color: #1e293b; }
         .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
         .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -194,12 +222,14 @@ app.get('/', (req, res) => {
         .folder-row select { margin-top: 0; }
         .btn-icon { padding: 0 12px; background: #e2e8f0; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; font-size: 15px; }
         .btn-icon:hover { background: #cbd5e1; }
-        .buttons { display: flex; gap: 10px; margin-top: 22px; }
+        .buttons { display: flex; gap: 8px; margin-top: 22px; }
         button.action { flex: 1; padding: 11px; border: none; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; transition: 0.15s; }
         .btn-save { background: #e2e8f0; color: #1e293b; }
         .btn-save:hover { background: #cbd5e1; }
         .btn-search { background: #0284c7; color: white; }
         .btn-search:hover { background: #0369a1; }
+        .btn-close { background: #fee2e2; color: #991b1b; }
+        .btn-close:hover { background: #fecaca; }
         .btn-print { background: #16a34a; color: white; margin-top: 15px; width: 100%; font-size: 15px; padding: 12px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
         .btn-print:hover { background: #15803d; }
         #preview-box { margin-top: 20px; border-top: 1px solid #e2e8f0; padding-top: 15px; display: none; }
@@ -255,15 +285,18 @@ app.get('/', (req, res) => {
             </div>
         </div>
 
-        <label>Nach dem Drucken verschieben nach (optional)</label>
-        <div class="folder-row">
-            <select id="moveFolder"><option value="">Im Posteingang belassen (nur als gelesen markieren)</option></select>
-            <button type="button" class="btn-icon" title="Ordner vom Server laden" onclick="loadFolders()">🔄</button>
+        <div>
+            <label>Nach dem Drucken verschieben nach (optional)</label>
+            <div class="folder-row">
+                <select id="moveFolder"><option value="">Im Posteingang belassen (nur als gelesen markieren)</option></select>
+                <button type="button" class="btn-icon" title="Ordner vom Server laden" onclick="loadFolders()">🔄</button>
+            </div>
         </div>
 
         <div class="buttons">
             <button class="action btn-save" onclick="saveConfig()">💾 Speichern</button>
             <button class="action btn-search" onclick="searchMails()">🔍 Mails suchen</button>
+            <button class="action btn-close" onclick="closeApp()">✖️ Schließen</button>
         </div>
 
         <div id="status"></div>
@@ -271,7 +304,7 @@ app.get('/', (req, res) => {
         <div id="preview-box">
             <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #334155;">Gefundene E-Mails mit PDF:</h3>
             <div id="mail-list"></div>
-            <button class="btn-print" onclick="printSelected()">🖨️ Ausgewählte PDFs drucken & beenden</button>
+            <button class="btn-print" onclick="printSelected()">🖨️ Ausgewählte PDFs drucken</button>
         </div>
     </div>
 
@@ -417,35 +450,44 @@ app.get('/', (req, res) => {
             const data = await res.json();
 
             if (res.ok) {
-                await fetch('/api/shutdown', { method: 'POST' });
-                
                 document.getElementById('main-card').innerHTML = \`
                     <div class="done-screen">
                         <h2>✅ Alles erledigt!</h2>
                         <p>\${data.message}</p>
-                        <p style="font-size: 13px; color: #94a3b8; margin-top: 20px;">
-                            Der Hintergrunddienst wurde beendet.<br>Du kannst dieses Fenster jetzt schließen.
-                        </p>
+                        <button class="action" style="background: #1e293b; color: white; margin-top: 20px; width: 220px;" onclick="closeApp()">
+                            ✖️ Fenster schließen
+                        </button>
                     </div>
                 \`;
-                window.open('', '_self', '');
-                window.close();
             } else {
                 showStatus(data.message, 'error');
             }
         }
 
-        window.addEventListener('beforeunload', () => {
-            navigator.sendBeacon('/api/shutdown');
-        });
+        async function closeApp() {
+            try {
+                await fetch('/api/shutdown', { method: 'POST' });
+            } catch (e) {}
+            window.close();
+        }
 
         init();
     </script>
 </body>
-</html>
-    `);
-});
+</html>`);
+        });
 
-app.listen(PORT, () => {
-    open(`http://localhost:${PORT}`);
-});
+        const server = app.listen(0, '127.0.0.1', () => {
+            const assignedPort = server.address().port;
+            resolve(assignedPort);
+        });
+    });
+}
+
+if (require.main === module) {
+    startServer().then(port => {
+        console.log(`Server läuft auf http://127.0.0.1:${port}`);
+    });
+}
+
+module.exports = { startServer };
