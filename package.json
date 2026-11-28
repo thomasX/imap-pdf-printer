@@ -1,51 +1,41 @@
 {
   "name": "imap-pdf-printer",
-  "version": "1.0.0",
-  "description": "Plattformunabhängiger IMAP PDF Auto-Drucker mit GUI",
+  "version": "1.0.1",
+  "description": "IMAP PDF Drucker für Windows und macOS  by T.Margreiter",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win nsis",
-    "build:mac": "electron-builder --mac dmg"
+    "build:mac": "electron-builder --mac dmg --arm64"
   },
   "dependencies": {
-    "express": "^4.18.2",
+    "express": "^4.19.2",
     "imapflow": "^1.0.162",
-    "mailparser": "^3.6.5",
-    "pdf-to-printer": "^5.5.0",
-    "unix-print": "^1.0.3"
+    "mailparser": "^3.6.9",
+    "pdf-to-printer": "^5.6.0"
   },
   "devDependencies": {
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },
   "build": {
-    "appId": "at.local.imappdfprinter",
+    "appId": "at.mailpdf.printer",
     "productName": "Mail-PDF Drucker",
-    "files": [
-      "main.js",
-      "app.js",
-      "package.json"
-    ],
     "win": {
-      "target": "nsis"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "target": "nsis",
+      "icon": "build/icons/win/icon.ico"
     },
     "mac": {
+      "identity": null,
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "icon": "build/icons/mac/icon.icns",
       "target": [
         {
           "target": "dmg",
-          "arch": [
-            "universal"
-          ]
+          "arch": ["arm64"]
         }
-      ],
-      "category": "public.app-category.utilities"
+      ]
     }
   }
 }

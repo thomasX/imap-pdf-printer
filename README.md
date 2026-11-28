@@ -1,31 +1,23 @@
 # Mail-PDF Auto-Drucker (Windows & macOS)
 
-Plattformunabhängige Desktop-Anwendung zum Abrufen von ungelesenen E-Mails mit PDF-Anhängen und automatischem Ausdrucken.
+## 1. Installation & Starten
+```bash
+npm install
+npm start
+```
 
-## Enthalten
-- `main.js` – Electron-Hauptprozess (öffnet das Anwendungsfenster und schließt es über den Schließen-Button)
-- `app.js` – Express-Backend & Oberfläche (unterstützt Windows `pdf-to-printer` und macOS `unix-print`)
-- `package.json` – Abhängigkeiten & Installer-Konfiguration (`electron-builder`)
-
-## Einrichtung & Testen
-1. Terminal / Eingabeaufforderung in diesem Ordner öffnen.
-2. Abhängigkeiten installieren:
-   ```bash
-   npm install
-   ```
-3. App lokal starten:
-   ```bash
-   npm start
-   ```
-
-## Installer erstellen (inkl. Node.js-Umgebung)
-- **Windows (`.exe` Setup):**
+## 2. Installer erstellen
+* **macOS (Apple Silicon .dmg):**
+  ```bash
+  rm -rf dist && npm run build:mac --arm64 -Build
+  ```
+* **Windows (Setup .exe):**
   ```bash
   npm run build:win
   ```
-- **macOS (`.dmg` Universal-Installer, auf einem Mac ausführen):**
-  ```bash
-  npm run build:mac
-  ```
+## 3. Installation auf MacOS
+* die Datei Mail-PDF Drucker-1.0.0-arm64.dmg aus dem dist verzeichnis starten und installieren
+* wenn kein apple-code-signing zertifikat vorhanden ist dann müssen noch folgene commands abgesetzt werden: 
 
-Die fertigen Installer landen anschließend im Ordner `dist/`.
+xattr -cr "/Applications/Mail-PDF Drucker.app";
+codesign --force --deep --sign - "/Applications/Mail-PDF Drucker.app" 

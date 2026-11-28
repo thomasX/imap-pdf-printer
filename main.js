@@ -1,31 +1,42 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
 const { startServer } = require('./app.js');
 
-let mainWindow = null;
+let mainWindow;
 
 app.whenReady().then(async () => {
-    const port = await startServer(() => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.close();
+    try {
+        const iconPath = path.join(__dirname, 'icon.png');
+        const windowOptions = {
+            width: 620,
+            height: 780,
+            show: true, // Immer sofort anzeigen!
+            autoHideMenuBar: true
+        };
+
+        // Icon nur setzen, wenn die Datei wirklich existiert
+        if (fs.existsSync(iconPath)) {
+            windowOptions.icon = iconPath;
         }
-        app.quit();
-    });
 
-    mainWindow = new BrowserWindow({
-        width: 620,
-        height: 780,
-        autoHideMenuBar: true,
-        webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true
-        }
-    });
+        mainWindow = new BrowserWindow(windowOptions);
 
-    mainWindow.loadURL(`http://127.0.0.1:${port}`);
+        const port = await startServer({
+            onShutdown: () => {
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+                app.quit();
+            },
+            getPrinters: async () => {
+                if (!mainWindow || mainWindow.isDestroyed()) return [];
+                return await mainWindow.webContents.getPrintersAsync();
+            }
+        });
 
-    mainWindow.on('closed', () => {
-        mainWindow = null;
-    });
+        await mainWindow.loadURL(`http://127.0.0.1:${port}`);
+    } catch (err) {
+        dialog.showErrorBox('Startfehler', err.stack || err.message);
+    }
 });
 
 app.on('window-all-closed', () => {
