@@ -23,6 +23,9 @@ Download the latest installer for your operating system from the [Releases](../.
 
 - **Windows:** Run `Mail-PDF Printer Setup 2.0.0.exe` and follow the installation wizard.
 - **macOS (Apple Silicon):** Open the `.dmg` or `.pkg` file and move **Mail-PDF Printer** into your `Applications` folder.
+  open bash and type the following commands:
+  xattr -cr "/Applications/Mail-PDF Drucker.app"
+  496  codesign --force --deep --sign - "/Applications/Mail-PDF Drucker.app"
 
 ### Note for macOS Users (Gatekeeper)
 Because unsigned open-source builds are not notarized by Apple, macOS Gatekeeper may show a security warning on first launch. To allow the app to run, open **Terminal** and execute:
