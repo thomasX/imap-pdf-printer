@@ -24,7 +24,17 @@ function loadConfig() {
             console.error('Config-Lesefehler:', e);
         }
     }
-    return { host: '', port: 993, user: '', pass: '', subject: 'Rechnung', printer: '', moveFolder: '' };
+    return {
+        host: '',
+        port: 993,
+        user: '',
+        pass: '',
+        subject: 'Rechnung',
+        printer: '',
+        moveFolder: '',
+        saveLocal: false,
+        localDir: ''
+    };
 }
 
 function createImapClient(config) {
@@ -66,7 +76,7 @@ function printPdfFile(filePath, printerName) {
     });
 }
 
-function startServer({ onShutdown, getPrinters }) {
+function startServer({ onShutdown, getPrinters, selectFolder }) {
     return new Promise((resolve) => {
         const app = express();
         app.use(express.json());
@@ -105,6 +115,15 @@ function startServer({ onShutdown, getPrinters }) {
             }
 
             res.json({ config, printers });
+        });
+
+        // API: Lokalen Ordner wählen
+        app.post('/api/choose-folder', async (req, res) => {
+            if (typeof selectFolder !== 'function') {
+                return res.status(500).json({ message: 'Ordner-Dialog nicht verfügbar.' });
+            }
+            const folderPath = await selectFolder();
+            res.json({ folderPath });
         });
 
         // API: IMAP-Ordner laden
@@ -177,13 +196,18 @@ function startServer({ onShutdown, getPrinters }) {
                 res.status(500).json({ message: 'Fehler beim Abruf: ' + err.message });
             }
         });
-        // API: Ausgewählte PDFs drucken
+
+        // API: Ausgewählte PDFs drucken & optional lokal speichern
         app.post('/api/print', async (req, res) => {
             const { uids } = req.body;
             const config = loadConfig();
 
             if (!uids || uids.length === 0) {
                 return res.status(400).json({ message: 'Keine E-Mails zum Drucken ausgewählt.' });
+            }
+
+            if (config.saveLocal && (!config.localDir || !fs.existsSync(config.localDir))) {
+                return res.status(400).json({ message: 'Bitte zuerst einen gültigen lokalen Zielordner auswählen!' });
             }
 
             const client = createImapClient(config);
@@ -195,7 +219,6 @@ function startServer({ onShutdown, getPrinters }) {
                 let lock = await client.getMailboxLock('INBOX');
 
                 try {
-                    // Kompletten Inhalt der gewählten Mails laden
                     for (const uid of uids) {
                         const msg = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
                         if (msg && msg.source) {
@@ -203,14 +226,14 @@ function startServer({ onShutdown, getPrinters }) {
                             if (parsed.attachments) {
                                 for (let att of parsed.attachments) {
                                     if (att.contentType === 'application/pdf') {
-                                        const safeName = (att.filename || 'doc.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
-                                        const tempPath = path.join(os.tmpdir(), 'temp_' + Date.now() + '_' + safeName);
+                                        const origName = (att.filename || 'dokument.pdf').replace(/[\/\\?%*:|"<>]/g, '_');
+                                        const tempPath = path.join(os.tmpdir(), 'temp_' + Date.now() + '_' + origName);
                                         fs.writeFileSync(tempPath, att.content);
-                                        filesToPrint.push(tempPath);
+                                        filesToPrint.push({ tempPath: tempPath, origName: origName });
                                     }
                                 }
                             }
-                            // Als gelesen markieren
+
                             try {
                                 await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
                             } catch (flagErr) {
@@ -219,7 +242,6 @@ function startServer({ onShutdown, getPrinters }) {
                         }
                     }
 
-                    // Optional verschieben
                     if (config.moveFolder) {
                         try {
                             await client.messageMove(uids.map(String), config.moveFolder, { uid: true });
@@ -231,14 +253,15 @@ function startServer({ onShutdown, getPrinters }) {
                     lock.release();
                 }
 
-                // Sauber ausloggen, aber keinen Abbruch auslösen, falls Server schon getrennt hat
                 try {
                     await client.logout();
                 } catch (logoutErr) {
                     console.error('Logout-Hinweis (ignoriert):', logoutErr.message);
                 }
             } catch (imapErr) {
-                filesToPrint.forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
+                filesToPrint.forEach(item => {
+                    if (fs.existsSync(item.tempPath)) fs.unlinkSync(item.tempPath);
+                });
                 return res.status(500).json({ message: 'IMAP-Fehler: ' + imapErr.message });
             }
 
@@ -246,20 +269,45 @@ function startServer({ onShutdown, getPrinters }) {
                 return res.status(400).json({ message: 'Keine PDF-Anhänge in den ausgewählten Mails gefunden.' });
             }
 
-            // Schritt 2: Heruntergeladene PDFs lokal drucken
+            // Schritt 2: Optional lokal speichern & an Drucker senden
+            let savedCount = 0;
+
             try {
-                for (const filePath of filesToPrint) {
-                    await printPdfFile(filePath, config.printer);
-                    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+                for (const item of filesToPrint) {
+                    if (config.saveLocal && config.localDir) {
+                        const today = new Date().toISOString().slice(0, 10);
+                        let targetPath = path.join(config.localDir, today + '_' + item.origName);
+
+                        let counter = 1;
+                        while (fs.existsSync(targetPath)) {
+                            const ext = path.extname(item.origName);
+                            const base = path.basename(item.origName, ext);
+                            targetPath = path.join(config.localDir, today + '_' + base + '_' + counter + ext);
+                            counter++;
+                        }
+
+                        fs.copyFileSync(item.tempPath, targetPath);
+                        savedCount++;
+                    }
+
+                    await printPdfFile(item.tempPath, config.printer);
+
+                    if (fs.existsSync(item.tempPath)) {
+                        fs.unlinkSync(item.tempPath);
+                    }
                 }
 
                 const moveInfo = config.moveFolder ? ' und nach „' + config.moveFolder + '“ verschoben' : '';
-                res.json({ message: filesToPrint.length + ' PDF(s) erfolgreich gedruckt' + moveInfo + '.' });
+                const saveInfo = savedCount > 0 ? ' (' + savedCount + ' lokal gespeichert)' : '';
+                res.json({ message: filesToPrint.length + ' PDF(s) gedruckt' + moveInfo + saveInfo + '.' });
             } catch (printErr) {
-                filesToPrint.forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
+                filesToPrint.forEach(item => {
+                    if (fs.existsSync(item.tempPath)) fs.unlinkSync(item.tempPath);
+                });
                 res.status(500).json({ message: 'Druck-Fehler: ' + printErr.message });
             }
         });
+
         // API: Beenden
         app.post('/api/shutdown', (req, res) => {
             res.json({ ok: true });
@@ -275,7 +323,7 @@ function startServer({ onShutdown, getPrinters }) {
 <html lang="de">
 <head>
     <meta charset="UTF-8">
-    <title>IMAP PDF Auto-Drucker</title>
+    <title>Mail-PDF Printer</title>
     <style>
         body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; display: flex; justify-content: center; padding: 24px; margin: 0; }
         .card { background: white; padding: 26px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); width: 100%; max-width: 560px; }
@@ -288,6 +336,7 @@ function startServer({ onShutdown, getPrinters }) {
         .btn-icon { padding: 0 12px; background: #e2e8f0; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; font-size: 15px; flex-shrink: 0; }
         .btn-icon:hover { background: #cbd5e1; }
         
+        /* Custom Dropdown Styles */
         .custom-select { position: relative; width: 100%; }
         .custom-select-trigger {
             width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 6px;
@@ -336,7 +385,7 @@ function startServer({ onShutdown, getPrinters }) {
 </head>
 <body>
     <div class="card" id="main-card">
-        <h2>🖨️ Mail-PDF Drucker</h2>
+        <h2>🖨️ Mail-PDF Printer</h2>
         
         <div class="grid">
             <div>
@@ -381,18 +430,27 @@ function startServer({ onShutdown, getPrinters }) {
             </div>
         </div>
 
-        <div style="margin-top: 4px;">
-            <label>Nach dem Drucken verschieben nach (optional)</label>
-            <div class="folder-row">
-                <div class="custom-select">
-                    <input type="hidden" id="moveFolder" value="">
-                    <div class="custom-select-trigger" onclick="toggleMenu('folder-options', event)">
-                        <span id="folder-label">Im Posteingang belassen (nur als gelesen markieren)</span>
-                        <span>▾</span>
-                    </div>
-                    <div class="custom-options" id="folder-options"></div>
+        <label>Nach dem Drucken verschieben nach (optional)</label>
+        <div class="folder-row">
+            <div class="custom-select">
+                <input type="hidden" id="moveFolder" value="">
+                <div class="custom-select-trigger" onclick="toggleMenu('folder-options', event)">
+                    <span id="folder-label">Im Posteingang belassen (nur als gelesen markieren)</span>
+                    <span>▾</span>
                 </div>
-                <button type="button" class="btn-icon" title="Ordner vom Server laden" onclick="loadFolders(false)">🔄</button>
+                <div class="custom-options" id="folder-options"></div>
+            </div>
+            <button type="button" class="btn-icon" title="Ordner vom Server laden" onclick="loadFolders(false)">🔄</button>
+        </div>
+
+        <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+            <label style="display: flex; align-items: center; gap: 8px; margin-top: 0; cursor: pointer;">
+                <input type="checkbox" id="saveLocal" style="width: 16px; height: 16px; margin: 0;">
+                <span>PDFs zusätzlich in lokalem Ordner speichern</span>
+            </label>
+            <div id="localDirBox" class="folder-row" style="margin-top: 8px;">
+                <input type="text" id="localDir" readonly placeholder="Kein Ordner ausgewählt..." style="margin-top: 0; background: #f8fafc; color: #334155;">
+                <button type="button" class="btn-icon" style="font-size: 13px; white-space: nowrap;" onclick="chooseLocalDir()">📂 Ordner wählen…</button>
             </div>
         </div>
 
@@ -454,6 +512,15 @@ function startServer({ onShutdown, getPrinters }) {
             document.getElementById(labelId).textContent = activeLabel;
         }
 
+        async function chooseLocalDir() {
+            const res = await fetch('/api/choose-folder', { method: 'POST' });
+            const data = await res.json();
+            if (data.folderPath) {
+                document.getElementById('localDir').value = data.folderPath;
+                document.getElementById('saveLocal').checked = true;
+            }
+        }
+
         async function reloadPrinters() {
             showStatus('Suche installierte Drucker...', 'info');
             const current = document.getElementById('printer').value;
@@ -476,6 +543,8 @@ function startServer({ onShutdown, getPrinters }) {
             document.getElementById('user').value = data.config.user || '';
             document.getElementById('pass').value = data.config.pass || '';
             document.getElementById('subject').value = data.config.subject || '';
+            document.getElementById('saveLocal').checked = Boolean(data.config.saveLocal);
+            document.getElementById('localDir').value = data.config.localDir || '';
 
             const printerItems = (data.printers || []).map(p => ({
                 value: typeof p === 'string' ? p : p.name,
@@ -520,7 +589,9 @@ function startServer({ onShutdown, getPrinters }) {
                 pass: document.getElementById('pass').value,
                 subject: document.getElementById('subject').value,
                 printer: document.getElementById('printer').value,
-                moveFolder: document.getElementById('moveFolder').value
+                moveFolder: document.getElementById('moveFolder').value,
+                saveLocal: document.getElementById('saveLocal').checked,
+                localDir: document.getElementById('localDir').value
             };
         }
 

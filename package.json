@@ -1,38 +1,40 @@
 {
   "name": "imap-pdf-printer",
-  "version": "1.0.1",
-  "description": "IMAP PDF Drucker für Windows und macOS  by T.Margreiter",
-  "main": "main.js",
-  "scripts": {
-    "start": "electron .",
-    "build:win": "electron-builder --win nsis",
-    "build:mac": "electron-builder --mac dmg --arm64"
+  "version": "2.0.0",
+  "description": "IMAP PDF Printer for Windows and macOS  by T.Margreiter",
+  "author": "T. Margreiter",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com"
   },
+  "main": "main.js",
   "dependencies": {
     "express": "^4.19.2",
     "imapflow": "^1.0.162",
-    "mailparser": "^3.6.9",
+    "mailparser": "^3.7.1",
     "pdf-to-printer": "^5.6.0"
   },
   "devDependencies": {
-    "electron": "^31.0.0",
+    "electron": "^31.3.1",
     "electron-builder": "^24.13.3"
   },
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis",
+    "build:mac": "electron-builder --mac dir --arm64 && codesign --force --deep --sign - \"dist/mac-arm64/Mail-PDF Printer.app\" && hdiutil create -volname \"Mail-PDF Printer\" -srcfolder \"dist/mac-arm64\" -ov -format UDZO \"dist/Mail-PDF Printer-2.0.0-arm64.dmg\""
+  },
   "build": {
-    "appId": "at.mailpdf.printer",
-    "productName": "Mail-PDF Drucker",
+    "appId": "info.margreiter.mailPdfPrinter",
+    "productName": "Mail-PDF Printer",
     "win": {
-      "target": "nsis",
-      "icon": "build/icons/win/icon.ico"
+      "target": "nsis"
     },
     "mac": {
       "identity": null,
-      "entitlements": "entitlements.mac.plist",
-      "entitlementsInherit": "entitlements.mac.plist",
-      "icon": "build/icons/mac/icon.icns",
       "target": [
         {
-          "target": "dmg",
+          "target": "dir",
           "arch": ["arm64"]
         }
       ]

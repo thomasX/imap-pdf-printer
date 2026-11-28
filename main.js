@@ -10,12 +10,11 @@ app.whenReady().then(async () => {
         const iconPath = path.join(__dirname, 'icon.png');
         const windowOptions = {
             width: 620,
-            height: 780,
-            show: true, // Immer sofort anzeigen!
+            height: 820,
+            show: true,
             autoHideMenuBar: true
         };
 
-        // Icon nur setzen, wenn die Datei wirklich existiert
         if (fs.existsSync(iconPath)) {
             windowOptions.icon = iconPath;
         }
@@ -30,6 +29,15 @@ app.whenReady().then(async () => {
             getPrinters: async () => {
                 if (!mainWindow || mainWindow.isDestroyed()) return [];
                 return await mainWindow.webContents.getPrintersAsync();
+            },
+            selectFolder: async () => {
+                if (!mainWindow || mainWindow.isDestroyed()) return null;
+                const result = await dialog.showOpenDialog(mainWindow, {
+                    title: 'Zielordner für PDF-Ablage wählen',
+                    properties: ['openDirectory', 'createDirectory']
+                });
+                if (result.canceled || result.filePaths.length === 0) return null;
+                return result.filePaths[0];
             }
         });
 

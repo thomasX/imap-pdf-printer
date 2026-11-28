@@ -1,12 +1,22 @@
-.DS_Store
-node_modules
-/dist
 
-# local env files
+# Abhängigkeiten & Build-Ausgaben
+node_modules/
+dist/
+out/
+build/
+
+# Lokale Konfigurationen & Zugangsdaten
+config.json
+.env
 .env.local
 .env.*.local
 
+# Betriebssystem-Dateien
+.DS_Store
+Thumbs.db
+
 # Log files
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
