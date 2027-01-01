@@ -276,13 +276,13 @@ function startServer({ onShutdown, getPrinters, selectFolder }) {
                 for (const item of filesToPrint) {
                     if (config.saveLocal && config.localDir) {
                         const today = new Date().toISOString().slice(0, 10);
-                        let targetPath = path.join(config.localDir, today + '_' + item.origName);
+                        let targetPath = path.join(config.localDir, item.origName);
 
                         let counter = 1;
                         while (fs.existsSync(targetPath)) {
                             const ext = path.extname(item.origName);
                             const base = path.basename(item.origName, ext);
-                            targetPath = path.join(config.localDir, today + '_' + base + '_' + counter + ext);
+                            targetPath = path.join(config.localDir,  base + '_' + counter + ext);
                             counter++;
                         }
 
